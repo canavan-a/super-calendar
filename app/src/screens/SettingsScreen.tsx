@@ -12,8 +12,10 @@ import {
   updatesSupported,
 } from '../appUpdater';
 import { useAuth } from '../auth/AuthContext';
+import { Segmented } from '../components/kit';
 import { Button } from '../components/ui';
 import ThemePicker from '../components/ThemePicker';
+import { useCalendars, useWeekStart } from '../data/CalendarsContext';
 import { Theme, useThemedStyles } from '../theme';
 
 type UpdateState =
@@ -27,10 +29,12 @@ type UpdateState =
   | { kind: 'downloading'; release: Release; percent: number | null }
   | { kind: 'error'; message: string };
 
-// Updates (sideload), the account, sign out and deleting the account.
+// Theme, the week's first day, updates (sideload), the account, sign out and deleting the account.
 export default function SettingsScreen() {
   const styles = useThemedStyles(makeStyles);
   const { user, logout, deleteAccount } = useAuth();
+  const { settings, setSettings } = useCalendars();
+  const weekStart = useWeekStart();
   const [version, setVersion] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateState>({ kind: 'idle' });
   const [deleting, setDeleting] = useState(false);
@@ -114,6 +118,18 @@ export default function SettingsScreen() {
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
       <Text style={styles.section}>Theme</Text>
       <ThemePicker />
+      <Text style={styles.section}>Weeks start on</Text>
+      <Segmented
+        options={[
+          { id: '1', label: 'Monday' },
+          { id: '0', label: 'Sunday' },
+        ]}
+        value={String(weekStart)}
+        onChange={(v) => setSettings({ ...settings, weekStart: v === '0' ? 0 : 1 })}
+      />
+      <Text style={[styles.hint, { marginTop: 8 }]}>
+        For month views. Training calendars have their own choice, shared by everyone on them, in Calendar settings.
+      </Text>
       {updatesSupported && (
         <>
           <Text style={styles.section}>Updates</Text>

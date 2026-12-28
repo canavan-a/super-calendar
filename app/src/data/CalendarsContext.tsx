@@ -119,6 +119,9 @@ export function useCalendars() {
   return ctx;
 }
 
+/** The day your month grids start on: 1 Monday, 0 Sunday. */
+export const useWeekStart = (): 0 | 1 => useCalendars().settings.weekStart ?? 1;
+
 export function useCalendar(id: string): Calendar | undefined {
   return useCalendars().calendars.find((c) => c.id === id);
 }

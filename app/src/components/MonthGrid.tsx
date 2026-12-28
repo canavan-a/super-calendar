@@ -1,6 +1,7 @@
-import React, { memo, useRef } from 'react';
-import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
-import { DateStr, addMonths, dayOfMonth, formatMonth, monthGrid, today, weekdayLabels } from '../dates';
+import React, { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useWeekStart } from '../data/CalendarsContext';
+import { DateStr, addMonths, dayOfMonth, diffMonths, formatMonth, monthGrid, startOfMonth, today, weekdayLabels } from '../dates';
 import { Theme, useTheme, useThemedStyles } from '../theme';
 
 // A hand-built month grid: every calendar kind draws onto it. Dots are
@@ -18,40 +19,41 @@ export type DayMarks = {
   label?: string; // a tiny line under the number
 };
 
-export const MonthGrid = memo(function MonthGrid({
-  month,
-  weekStart = 1,
-  selected,
-  marks,
-  onSelect,
-  onMonthChange,
-  detailed,
-  swipeable,
-}: {
-  month: DateStr;
-  /** Swipe left or right across the grid to go to the next or previous month. */
-  swipeable?: boolean;
+type PageProps = {
   /** Taller cells listing each day's items (chips) instead of dots. */
   detailed?: boolean;
-  weekStart?: 0 | 1;
   selected?: DateStr | null;
   marks: Record<DateStr, DayMarks>;
   onSelect: (d: DateStr) => void;
+};
+
+export function MonthGrid({
+  month,
+  onMonthChange,
+  swipeable,
+  onSelect,
+  ...page
+}: PageProps & {
+  month: DateStr;
   onMonthChange: (m: DateStr) => void;
+  /** Swipe left or right across the grid to go to the next or previous month. */
+  swipeable?: boolean;
 }) {
   const styles = useThemedStyles(makeStyles);
-  const theme = useTheme();
-  const days = monthGrid(month, weekStart);
-  const thisMonth = month.slice(0, 7);
-  const now = today();
-  const swipe = useMonthSwipe(month, onMonthChange);
+  const weekStart = useWeekStart();
+  const [width, setWidth] = useState(0);
+  // The same function every time, so pages only redraw when what they show changes.
+  const latestSelect = useRef(onSelect);
+  latestSelect.current = onSelect;
+  const select = useCallback((d: DateStr) => latestSelect.current(d), []);
+  const pageProps = { ...page, onSelect: select, weekStart };
   return (
-    <View {...(swipeable ? swipe.panHandlers : null)}>
+    <View>
       <View style={styles.header}>
         <Pressable hitSlop={12} onPress={() => onMonthChange(addMonths(month, -1))} style={styles.arrow}>
           <Text style={styles.arrowText}>‹</Text>
         </Pressable>
-        <Pressable onPress={() => onMonthChange(now)}>
+        <Pressable onPress={() => onMonthChange(today())}>
           <Text style={styles.month}>{formatMonth(month)}</Text>
         </Pressable>
         <Pressable hitSlop={12} onPress={() => onMonthChange(addMonths(month, 1))} style={styles.arrow}>
@@ -65,6 +67,119 @@ export const MonthGrid = memo(function MonthGrid({
           </Text>
         ))}
       </View>
+      <View style={styles.clip} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+        {width > 0 ? (
+          // Keyed by width: turning the phone lays the strip out afresh.
+          <Pager key={width} width={width} month={month} onMonthChange={onMonthChange} swipeable={swipeable} page={pageProps} />
+        ) : (
+          <MonthPage month={month} {...pageProps} />
+        )}
+      </View>
+    </View>
+  );
+}
+
+const SLIDE_MS = 240;
+
+// The months sit side by side on a strip, each at a fixed place counted from
+// the month first shown (page 0), and the strip slides. Pages never move on
+// it, so there's no jump back to the middle (and no flicker) after a turn.
+// Only the month shown and its neighbours are drawn.
+function Pager({
+  width,
+  month,
+  onMonthChange,
+  swipeable,
+  page,
+}: {
+  width: number;
+  month: DateStr;
+  onMonthChange: (m: DateStr) => void;
+  swipeable?: boolean;
+  page: PageProps & { weekStart: 0 | 1 };
+}) {
+  const [base] = useState(() => startOfMonth(month));
+  const current = diffMonths(base, month);
+  const x = useRef(new Animated.Value(0)).current;
+  const target = useRef(0); // the page the strip rests on or is sliding to
+  const latest = useRef(onMonthChange);
+  latest.current = onMonthChange;
+
+  const slideTo = useCallback(
+    (n: number) => {
+      target.current = n;
+      Animated.timing(x, { toValue: -n * width, duration: SLIDE_MS, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+    },
+    [x, width]
+  );
+
+  // Changed by the arrows or the title (a swipe is already sliding there). A
+  // jump of several months slides in just the last one.
+  useLayoutEffect(() => {
+    const by = current - target.current;
+    if (by === 0) return;
+    if (Math.abs(by) > 1) x.setValue(-(current - Math.sign(by)) * width);
+    slideTo(current);
+  }, [current, slideTo, x, width]);
+
+  // A mostly-sideways drag takes over from the day cells and the page's
+  // vertical scroll, and the strip follows the finger. Letting go past a short
+  // distance (or with a flick) turns the month; otherwise it slides back.
+  const pan = useMemo(() => {
+    // Where the strip was when the drag began: it may have been caught mid-slide.
+    let from: number | null = null;
+    return PanResponder.create({
+      onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        from = null;
+        x.stopAnimation((v) => {
+          from = v;
+        });
+      },
+      onPanResponderMove: (_, g) => {
+        if (from === null) return;
+        const rest = -target.current * width;
+        x.setValue(Math.max(rest - width, Math.min(rest + width, from + g.dx)));
+      },
+      onPanResponderRelease: (_, g) => {
+        const turn = Math.abs(g.dx) >= 50 || Math.abs(g.vx) >= 0.3;
+        const n = target.current + (turn ? (g.dx < 0 ? 1 : -1) : 0);
+        slideTo(n);
+        if (turn) latest.current(addMonths(base, n));
+      },
+      onPanResponderTerminate: () => slideTo(target.current),
+    });
+  }, [x, width, slideTo, base]);
+
+  return (
+    <Animated.View style={{ transform: [{ translateX: x }] }} {...(swipeable ? pan.panHandlers : null)}>
+      {[current - 1, current, current + 1].map((n) => (
+        // The month shown gives the strip its height; every month is six weeks tall.
+        <View key={n} style={{ position: n === current ? 'relative' : 'absolute', top: 0, left: n * width, width }}>
+          <MonthPage month={addMonths(base, n)} {...page} />
+        </View>
+      ))}
+    </Animated.View>
+  );
+}
+
+/** One month's six weeks of day cells. */
+const MonthPage = memo(function MonthPage({
+  month,
+  weekStart,
+  selected,
+  marks,
+  onSelect,
+  detailed,
+}: PageProps & { month: DateStr; weekStart: 0 | 1 }) {
+  const styles = useThemedStyles(makeStyles);
+  const theme = useTheme();
+  const days = monthGrid(month, weekStart);
+  const thisMonth = month.slice(0, 7);
+  const now = today();
+  return (
+    <View>
       {[0, 1, 2, 3, 4, 5].map((w) => (
         <View key={w} style={styles.week}>
           {days.slice(w * 7, w * 7 + 7).map((d) => {
@@ -123,24 +238,6 @@ export const MonthGrid = memo(function MonthGrid({
   );
 });
 
-// A mostly-sideways drag takes over from the day cells and the page's vertical
-// scroll; letting go past a short distance (or with a flick) turns the month.
-function useMonthSwipe(month: DateStr, onMonthChange: (m: DateStr) => void) {
-  const latest = useRef({ month, onMonthChange });
-  latest.current = { month, onMonthChange };
-  return useRef(
-    PanResponder.create({
-      onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 2,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderRelease: (_, g) => {
-        if (Math.abs(g.dx) < 50 && Math.abs(g.vx) < 0.3) return;
-        const { month: m, onMonthChange: change } = latest.current;
-        change(addMonths(m, g.dx < 0 ? 1 : -1));
-      },
-    })
-  ).current;
-}
-
 const MAX_CHIPS = 3;
 
 function Chips({ chips, muted }: { chips: Chip[]; muted: boolean }) {
@@ -175,6 +272,7 @@ const makeStyles = (theme: Theme) =>
     arrow: { paddingHorizontal: 16, paddingVertical: 4 },
     arrowText: { color: theme.primary, fontSize: 28, fontWeight: '300' },
     month: { color: theme.text, fontSize: 18, fontWeight: '700' },
+    clip: { overflow: 'hidden' },
     week: { flexDirection: 'row', paddingHorizontal: 4 },
     weekday: { flex: 1, textAlign: 'center', color: theme.textMuted, fontSize: 12, fontWeight: '600', paddingVertical: 4 },
     cell: { flex: 1, aspectRatio: 0.9, padding: 2 },

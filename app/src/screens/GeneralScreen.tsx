@@ -1,10 +1,10 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { Occurrence, api, displayColor } from '../api/calendars';
 import { Dot, Fab, HeaderButton, Muted, Row, SectionTitle, Sheet } from '../components/kit';
 import { DayMarks, MonthGrid } from '../components/MonthGrid';
-import { useCalendar, useCalendarVersion } from '../data/CalendarsContext';
-import { DateStr, addDays, daysCovered, formatDay, localTime, monthGrid, startOfMonth, today } from '../dates';
+import { useCalendar, useCalendarVersion, useWeekStart } from '../data/CalendarsContext';
+import { DateStr, daysCovered, formatDay, localTime, monthLoadRange, startOfMonth, today } from '../dates';
 import { pickIcsFile } from '../icsIntents';
 import { SwitcherTitle } from '../navigation/Switcher';
 import { ScreenProps } from '../navigation/types';
@@ -51,18 +51,23 @@ export function EventsCalendar({
     });
   }, [navigation, cal?.name, color]);
 
-  const grid = useMemo(() => monthGrid(month), [month]);
+  const { from, to } = monthLoadRange(month, useWeekStart());
+  const latestLoad = useRef(0);
   const load = useCallback(async () => {
+    // Changing month starts another load: only the newest one counts.
+    const n = ++latestLoad.current;
     setLoading(true);
     try {
-      setOcc(await api.occurrences(id, grid[0], addDays(grid[41], 1)));
+      const next = await api.occurrences(id, from, to);
+      if (n !== latestLoad.current) return;
+      setOcc(next);
       setError(null);
     } catch (e: any) {
-      setError(e.message);
+      if (n === latestLoad.current) setError(e.message);
     } finally {
-      setLoading(false);
+      if (n === latestLoad.current) setLoading(false);
     }
-  }, [id, grid]);
+  }, [id, from, to]);
 
   useEffect(() => {
     const unsub = navigation.addListener('focus', load);

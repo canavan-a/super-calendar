@@ -179,6 +179,8 @@ export type OverviewItem = {
 
 /** The Overview's switches by type and by layer within a type. Missing means on. */
 export type UserSettings = {
+  /** The first day of the week in month grids: 1 Monday (the default), 0 Sunday. */
+  weekStart?: 0 | 1;
   overview?: {
     kinds?: Partial<Record<Kind, boolean>>;
     layers?: Record<string, boolean>; // "training/done", "cycle/fertile", …

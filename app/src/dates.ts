@@ -59,6 +59,18 @@ export function monthGrid(month: DateStr, weekStart = 1): DateStr[] {
   return Array.from({ length: 42 }, (_, i) => addDays(first, i));
 }
 
+/** What to load for month: its grid and those either side, so they're filled in when swiped to. `to` is exclusive. */
+export function monthLoadRange(month: DateStr, weekStart = 1): { from: DateStr; to: DateStr } {
+  return { from: monthGrid(addMonths(month, -1), weekStart)[0], to: addDays(monthGrid(addMonths(month, 1), weekStart)[41], 1) };
+}
+
+/** Whole months from a's month to b's. */
+export function diffMonths(a: DateStr, b: DateStr): number {
+  const [ay, am] = ymd(a);
+  const [by, bm] = ymd(b);
+  return (by - ay) * 12 + (bm - am);
+}
+
 export function weekdayLabels(weekStart = 1): string[] {
   return Array.from({ length: 7 }, (_, i) => DAYS[(i + weekStart) % 7]);
 }

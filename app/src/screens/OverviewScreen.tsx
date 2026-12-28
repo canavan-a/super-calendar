@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import {
   Calendar,
@@ -19,8 +19,8 @@ import { Button } from '../components/ui';
 import { Dot, Fab, HeaderButton, Muted, Row, SectionTitle, Sheet, ToggleRow } from '../components/kit';
 import { DaySheet } from './CycleScreen';
 import { DayMarks, MonthGrid } from '../components/MonthGrid';
-import { useCalendars } from '../data/CalendarsContext';
-import { DateStr, daysCovered, formatDay, localTime, monthGrid, addDays, today, startOfMonth } from '../dates';
+import { useCalendars, useWeekStart } from '../data/CalendarsContext';
+import { DateStr, daysCovered, formatDay, localTime, monthLoadRange, today, startOfMonth } from '../dates';
 import { SwitcherTitle } from '../navigation/Switcher';
 import { ScreenProps } from '../navigation/types';
 import { Theme, useThemedStyles } from '../theme';
@@ -66,18 +66,23 @@ export default function OverviewScreen({ navigation }: ScreenProps<'Overview'>) 
     });
   }, [navigation]);
 
-  const grid = useMemo(() => monthGrid(month), [month]);
+  const { from, to } = monthLoadRange(month, useWeekStart());
+  const latestLoad = useRef(0);
   const load = useCallback(async () => {
+    // Swiping on starts another load: only the newest one counts.
+    const n = ++latestLoad.current;
     setLoading(true);
     try {
-      setItems(await api.overview(grid[0], addDays(grid[grid.length - 1], 1)));
+      const next = await api.overview(from, to);
+      if (n !== latestLoad.current) return;
+      setItems(next);
       setError(null);
     } catch (e: any) {
-      setError(e.message ?? "Couldn't load");
+      if (n === latestLoad.current) setError(e.message ?? "Couldn't load");
     } finally {
-      setLoading(false);
+      if (n === latestLoad.current) setLoading(false);
     }
-  }, [grid]);
+  }, [from, to]);
 
   useEffect(() => {
     load();
